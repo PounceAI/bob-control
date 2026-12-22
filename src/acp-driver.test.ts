@@ -488,6 +488,62 @@ test("usage_update over the token ceiling ends the dispatch as 'budget'", async 
   assert.equal(res.tokensUsed, 150); // cumulative reports: last-wins, not summed
 });
 
+test("Shell 2.2.0's usage_update.used is context fill: it never trips the token budget but counts api requests", async () => {
+  const report = (used: number) => ({
+    sessionUpdate: "usage_update",
+    used,
+    size: 270000,
+    cost: { amount: 0.03, currency: "XXX" },
+  });
+  const warnings: string[] = [];
+  const agent = new FakeAgent({
+    onPrompt: async (p, ag) => {
+      for (const used of [103020, 107515, 60000]) ag.update(p.sessionId, report(used));
+      return { stopReason: "end_turn" };
+    },
+  });
+  const res = await driverFor(agent, { warn: (m) => warnings.push(m) }).dispatch({ text: "x", tokenCeiling: 50_000 });
+  assert.equal(res.status, "completed");
+  assert.equal(res.tokensUsed, 0);
+  assert.equal(res.turns, 3);
+  assert.match(warnings.join("\n"), /token budget is inert/);
+
+  const looping = new FakeAgent({
+    onPrompt: async (p, ag) => {
+      for (const used of [16000, 16100, 16200]) ag.update(p.sessionId, report(used));
+      await ag.onCancel();
+      return { stopReason: "cancelled" };
+    },
+  });
+  assert.equal((await driverFor(looping).dispatch({ text: "x", turnCap: 2 })).status, "budget");
+});
+
+test("a context-only usage_update between output counts doesn't disturb the token total", async () => {
+  const agent = new FakeAgent({
+    onPrompt: async (p, ag) => {
+      for (const u of [
+        { outputTokens: 400 },
+        { used: 50000 },
+        { outputTokens: 500 },
+        { outputTokens: 600 },
+        { used: 1 },
+      ])
+        ag.update(p.sessionId, { sessionUpdate: "usage_update", ...u });
+      return { stopReason: "end_turn" };
+    },
+  });
+  const res = await driverFor(agent).dispatch({ text: "x", tokenCeiling: 1000 });
+  assert.equal(res.status, "completed");
+  assert.equal(res.tokensUsed, 600);
+});
+
+test("the inert-budget warning names --max-turns only when Bob sent no usage at all", async () => {
+  const warnings: string[] = [];
+  const agent = new FakeAgent({ onPrompt: async () => ({ stopReason: "end_turn" }) });
+  await driverFor(agent, { warn: (m) => warnings.push(m) }).dispatch({ text: "x", tokenCeiling: 1000 });
+  assert.match(warnings.join("\n"), /token budget and --max-turns are inert/);
+});
+
 test("a Bob Shell that dies mid-turn settles 'aborted'; cancelActive() ends a turn as 'aborted'", async () => {
   const agent = new FakeAgent({
     onPrompt: async (_p, ag) => {
@@ -536,6 +592,17 @@ test("resolveBobLaunch: a bundle path runs under node; a PATH shim is swapped fo
     args: ["C:\\npm\\node_modules\\bobshell\\dist\\bob.js"],
     shell: false,
   });
+  // Both packages installed side by side: the current one wins.
+  const scoped = "C:\\npm\\node_modules\\@ibm\\bob\\dist\\bob.js";
+  assert.deepEqual(
+    resolveBobLaunch(
+      "bob",
+      "win32",
+      "C:\\a;C:\\npm",
+      (p) => p === scoped || p.includes("\\npm\\node_modules\\bobshell"),
+    ),
+    { file: process.execPath, args: [scoped], shell: false },
+  );
   assert.deepEqual(
     resolveBobLaunch("bob", "win32", "", () => false),
     { file: "bob", args: [], shell: true },
