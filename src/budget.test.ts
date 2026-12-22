@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseApiReqUsage, BudgetTracker, computeCeiling, budgetExceeded } from "./budget.js";
+import { parseApiReqUsage, BudgetTracker, computeCeiling, budgetExceeded, describeUsage } from "./budget.js";
 
 test("parseApiReqUsage reads token counts from an api_req payload", () => {
   const u = parseApiReqUsage('{"request":"...","tokensIn":1234,"tokensOut":56,"cost":0.01}');
@@ -93,4 +93,10 @@ test("end-to-end: tracker output feeds budgetExceeded", () => {
   assert.equal(budgetExceeded(t, { tokenCeiling: ceiling }), null, "under ceiling");
   t.update(2, { tokensOut: 2_000 }); // total 24_000 > 23_000
   assert.ok(budgetExceeded(t, { tokenCeiling: ceiling }), "over ceiling after the second request");
+});
+
+test("describeUsage keeps the turn count when no output tokens were reported", () => {
+  assert.equal(describeUsage({ tokensUsed: 0, turns: 21 }), " (21 turns).");
+  assert.equal(describeUsage({ tokensUsed: 500, turns: 1 }), " (~500 output tokens, 1 turn).");
+  assert.equal(describeUsage({}), "");
 });

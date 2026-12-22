@@ -3,6 +3,18 @@
 All notable changes to this project are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are [SemVer](https://semver.org/).
 
+## [2.4.5] — 2026-12-22 — Bob Shell 2.2.0
+
+### Fixed
+
+- **Long ACP dispatches no longer end early as `budget`.** Bob Shell 2.2.0 started reporting context size,
+  which the worker read as output tokens, so a task stopped once its context passed the ceiling (100k by
+  default, 50k with a small estimate). Each report now counts as a turn toward `--max-turns` instead. Shell
+  reports no output tokens, so the token budget is inert over ACP; the worker says so.
+- **A `--max-turns` stop records its turn count** in the blocked task's note.
+- **Bob Shell is found in its new package.** 2.2.0 moved from `bobshell` to `@ibm/bob`; the worker missed it and
+  launched `bob` through `cmd.exe` with unescaped arguments (`DEP0190`). It now finds either and logs which.
+
 ## [2.4.4] — 2026-11-09 — Headless plan dispatches and re-queued answers
 
 ### Fixed

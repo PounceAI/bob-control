@@ -113,6 +113,14 @@ export function computeCeiling(estimate: number | undefined, opts: CeilingOpts):
   return opts.flatCap;
 }
 
+/** " (~N output tokens, M turns)." for a failure note, omitting unknown counts. */
+export function describeUsage(usage: { tokensUsed?: number; turns?: number }): string {
+  const bits: string[] = [];
+  if (usage.tokensUsed) bits.push(`~${usage.tokensUsed} output tokens`);
+  if (usage.turns) bits.push(`${usage.turns} turn${usage.turns === 1 ? "" : "s"}`);
+  return bits.length ? ` (${bits.join(", ")}).` : "";
+}
+
 export interface BudgetLimits {
   /** Output-token ceiling; <= 0 disables the token check. */
   tokenCeiling?: number;

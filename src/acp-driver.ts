@@ -102,8 +102,11 @@ export function childTransport(child: ChildProcess, onStderr?: (line: string) =>
   };
 }
 
+/** `bobshell` was renamed in 2.2.0. */
+const BOB_PACKAGES = [join("@ibm", "bob"), "bobshell"];
+
 /** How to launch Bob Shell: a `.js` path runs under this node; a bare `bob` is an npm `.cmd` shim on Windows,
- *  so prefer the `bobshell/dist/bob.js` bundle beside it on PATH and fall back to a shell spawn. */
+ *  so prefer the package's `dist/bob.js` bundle beside it on PATH and fall back to a shell spawn. */
 export function resolveBobLaunch(
   command: string,
   platform: NodeJS.Platform = process.platform,
@@ -116,8 +119,10 @@ export function resolveBobLaunch(
   const hasDir = command.includes("/") || command.includes("\\");
   const dirs = hasDir ? [dirname(command)] : pathEnv.split(delimiter).filter(Boolean);
   for (const d of dirs) {
-    const bundle = join(d, "node_modules", "bobshell", "dist", "bob.js");
-    if (exists(bundle)) return { file: process.execPath, args: [bundle], shell: false };
+    for (const pkg of BOB_PACKAGES) {
+      const bundle = join(d, "node_modules", pkg, "dist", "bob.js");
+      if (exists(bundle)) return { file: process.execPath, args: [bundle], shell: false };
+    }
   }
   // No bundle found: run the command itself. Windows needs a shell for a .cmd/.ps1 shim.
   const shell = platform === "win32" && ext !== ".exe";
@@ -167,7 +172,8 @@ interface Active {
   pendingPermission: PendingPermission | null;
   pendingFollowup: { question: string; options: string[] } | null;
   toolCalls: Map<string, AcpToolCall>;
-  usage: { mode: "unknown" | "cumulative" | "perRequest"; lastOut: number; n: number };
+  /** `n`: all usage reports (≈ api requests); `outN`: those with an output count. */
+  usage: { mode: "unknown" | "cumulative" | "perRequest"; lastOut: number; n: number; outN: number };
   /** Prompt turns sent on this session (the initial task + each followup answer). */
   prompts: number;
   /** Policy-rejected writes (read-only modes). The first one's content is salvaged into the result: Bob's plan
@@ -270,6 +276,7 @@ export class AcpDriver implements WorkerClient {
   /** Bob Shell's self-description from `initialize` (logging). */
   agentInfo: { name?: string; version?: string } | null = null;
   private warnedNoUsage = false;
+  private loggedLaunch = false;
 
   constructor(private readonly opts: AcpDriverOptions) {
     this.log = opts.log ?? (() => {});
@@ -281,6 +288,10 @@ export class AcpDriver implements WorkerClient {
   private spawnTransport(): AcpTransport {
     if (this.opts.spawn) return this.opts.spawn();
     const launch = resolveBobLaunch(this.opts.bobCommand ?? "bob");
+    if (!this.loggedLaunch) {
+      this.loggedLaunch = true;
+      this.log(`bob acp: launching ${launch.args[0] ?? `${launch.file} (no bundle found)`}`);
+    }
     const args = [...launch.args, "acp", "--trust", ...(this.opts.extraArgs ?? [])];
     const child = spawn(launch.file, args, {
       cwd: this.opts.cwd,
@@ -371,7 +382,7 @@ export class AcpDriver implements WorkerClient {
         pendingPermission: null,
         pendingFollowup: null,
         toolCalls: new Map(),
-        usage: { mode: "unknown", lastOut: 0, n: 0 },
+        usage: { mode: "unknown", lastOut: 0, n: 0, outN: 0 },
         rejectedWrites: 0,
         prompts: 0,
       };
@@ -548,17 +559,22 @@ export class AcpDriver implements WorkerClient {
         return;
       }
       case "usage_update": {
-        const out = num(u.outputTokens ?? u.output_tokens ?? u.used);
+        // Shell 2.2.0 reports only `used`, the context size (once per api request, plus one per compaction):
+        // that feeds the turn cap, never the token total.
+        const out = num(u.outputTokens ?? u.output_tokens);
         const inp = num(u.inputTokens ?? u.input_tokens);
-        if (out === undefined && inp === undefined) return;
+        if (out === undefined && inp === undefined && num(u.used) === undefined) return;
         const us = a.usage;
         us.n += 1;
-        // Bob may report cumulative session totals or per-request counts; a value that shrinks proves the
-        // latter. Cumulative → one last-wins slot; per-request → one slot per report (summed).
-        if (us.mode === "unknown" && us.n > 1) us.mode = (out ?? 0) < us.lastOut ? "perRequest" : "cumulative";
-        us.lastOut = out ?? us.lastOut;
-        const key = us.mode === "perRequest" ? `req:${us.n}` : "session";
-        a.budget.update(key, { tokensIn: inp, tokensOut: out });
+        if (out !== undefined) {
+          us.outN += 1;
+          // Bob may report cumulative session totals or per-request counts; a value that shrinks proves the
+          // latter. Cumulative → one last-wins slot; per-request → one slot per report (summed).
+          if (us.mode === "unknown" && us.outN > 1) us.mode = out < us.lastOut ? "perRequest" : "cumulative";
+          us.lastOut = out;
+          const key = us.mode === "perRequest" ? `req:${us.n}` : "session";
+          a.budget.update(key, { tokensIn: inp, tokensOut: out });
+        }
         const over = budgetExceeded(
           { outputTokens: a.budget.outputTokens, turns: us.n },
           { tokenCeiling: a.tokenCeiling, turnCap: a.turnCap },
@@ -714,12 +730,13 @@ export class AcpDriver implements WorkerClient {
       a.pendingPermission = null;
     }
     if (this.active === a) this.active = null;
-    // No usage_update (Bob Shell 2.0.2) means a configured token budget can never trip — say so once.
-    if (a.tokenCeiling && a.usage.n === 0 && a.sessionId && !this.warnedNoUsage) {
+    // Without output counts (Bob Shell through 2.2.0) the token budget can never trip — say so once. A run that
+    // died before its first report proves nothing.
+    const usageKnown = a.usage.n > 0 || status === "completed";
+    if (a.tokenCeiling && a.usage.outN === 0 && usageKnown && a.sessionId && !this.warnedNoUsage) {
       this.warnedNoUsage = true;
-      this.warn(
-        "bob acp: this Bob Shell sent no usage_update — the token budget is inert over ACP (wall clock + idle watchdog still apply)",
-      );
+      const inert = a.usage.n ? "output tokens — the token budget is" : "usage — the token budget and --max-turns are";
+      this.warn(`bob acp: this Bob Shell reported no ${inert} inert over ACP (wall clock + idle watchdog still apply)`);
     }
     if (a.sessionId) {
       this.observer?.({
