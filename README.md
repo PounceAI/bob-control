@@ -649,14 +649,13 @@ Compared with the in-process IDE path this restores per-call approval (nothing i
 settings), followup answering, cancel and usage accounting, and it runs anywhere Bob Shell runs — CI, a
 container, WSL with a Linux Bob Shell. Worktrees are just N workers (`--tag worktree:<name>`), no extra
 Bob windows. Prerequisites: Bob Shell 2.x installed
-(`npm install -g @ibm/bob`; before 2.2.0 it was the `bobshell` package, still recognized; 2.2.0 needs Node ≥ 22.15, which the worker's own Node must meet), logged in once
+(`npm install -g @ibm/bob`, which needs the worker on Node ≥ 22.15; the older `bobshell` package still works), logged in once
 (run `bob` → SSO) or `BOB_API_KEY` in the worker's environment, and the license accepted for a new Shell
 version (`bob --show-license acp`, then `--acp-args --accept-license`). Caveats: Bob Shell has no `submit_review_findings`, so review findings
 are parsed from the result text (its sessions land in the same `~/.bob/db/bob.db` as the IDE's, so ACP tasks
 do show in the IDE's task history); the `bob-companion` MCP server must be in Bob Shell's own MCP config
 (`~/.bob/settings/mcp.json`) for Bob to reach the board mid-task. Bob Shell reports no
-output tokens, so the token budget is inert over ACP: 2.2.0's `usage_update` carries only context size and cost
-(each one counts as a turn toward `--max-turns`), and 2.0.2 sends none, so `--max-turns` is inert there too. Also,
+output tokens, so the token budget is inert over ACP; `--max-turns` works from 2.2.0 (2.0.2 sends no usage). Also,
 `ask_followup_question` is not in its ACP tool set — a question Bob would have asked comes back as the turn's
 text, so the followup path never wedges (the judge / verify-and-continue catch a question-shaped result).
 

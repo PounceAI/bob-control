@@ -113,7 +113,7 @@ export function computeCeiling(estimate: number | undefined, opts: CeilingOpts):
   return opts.flatCap;
 }
 
-/** " (~N output tokens, M turns)." for a failure note, omitting whichever count the driver never saw. */
+/** " (~N output tokens, M turns)." for a failure note, omitting unknown counts. */
 export function describeUsage(usage: { tokensUsed?: number; turns?: number }): string {
   const bits: string[] = [];
   if (usage.tokensUsed) bits.push(`~${usage.tokensUsed} output tokens`);

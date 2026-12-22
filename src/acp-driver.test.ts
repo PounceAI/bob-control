@@ -488,13 +488,8 @@ test("usage_update over the token ceiling ends the dispatch as 'budget'", async 
   assert.equal(res.tokensUsed, 150); // cumulative reports: last-wins, not summed
 });
 
-test("Shell 2.2.0's usage_update.used is context fill: it never trips the token budget but counts api requests", async () => {
-  const report = (used: number) => ({
-    sessionUpdate: "usage_update",
-    used,
-    size: 270000,
-    cost: { amount: 0.03, currency: "XXX" },
-  });
+test("usage_update.used (context size) feeds the turn cap, never the token budget", async () => {
+  const report = (used: number) => ({ sessionUpdate: "usage_update", used, size: 270000 });
   const warnings: string[] = [];
   const agent = new FakeAgent({
     onPrompt: async (p, ag) => {
@@ -547,7 +542,7 @@ test("the inert-budget warning names --max-turns only when Bob sent no usage at 
   const dying = new FakeAgent({ onPrompt: async (_p, ag) => (ag.exit(1), new Promise(() => {})) });
   const res = await driverFor(dying, { warn: (m) => early.push(m) }).dispatch({ text: "x", tokenCeiling: 1000 });
   assert.equal(res.status, "aborted");
-  assert.deepEqual(early, []); // died before any report: no claim about the Shell
+  assert.deepEqual(early, []);
 });
 
 test("a Bob Shell that dies mid-turn settles 'aborted'; cancelActive() ends a turn as 'aborted'", async () => {
@@ -598,7 +593,7 @@ test("resolveBobLaunch: a bundle path runs under node; a PATH shim is swapped fo
     args: ["C:\\npm\\node_modules\\bobshell\\dist\\bob.js"],
     shell: false,
   });
-  // Both packages installed side by side: the current one wins.
+  // Both installed: the current package wins.
   const scoped = "C:\\npm\\node_modules\\@ibm\\bob\\dist\\bob.js";
   assert.deepEqual(
     resolveBobLaunch(

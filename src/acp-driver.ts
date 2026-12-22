@@ -102,7 +102,7 @@ export function childTransport(child: ChildProcess, onStderr?: (line: string) =>
   };
 }
 
-/** Bob Shell's npm package dirs: `@ibm/bob` since 2.2.0, `bobshell` before. */
+/** `bobshell` was renamed in 2.2.0. */
 const BOB_PACKAGES = [join("@ibm", "bob"), "bobshell"];
 
 /** How to launch Bob Shell: a `.js` path runs under this node; a bare `bob` is an npm `.cmd` shim on Windows,
@@ -172,7 +172,7 @@ interface Active {
   pendingPermission: PendingPermission | null;
   pendingFollowup: { question: string; options: string[] } | null;
   toolCalls: Map<string, AcpToolCall>;
-  /** `n` counts every usage report (≈ api requests); `outN` only those carrying output tokens. */
+  /** `n`: all usage reports (≈ api requests); `outN`: those with an output count. */
   usage: { mode: "unknown" | "cumulative" | "perRequest"; lastOut: number; n: number; outN: number };
   /** Prompt turns sent on this session (the initial task + each followup answer). */
   prompts: number;
@@ -290,9 +290,7 @@ export class AcpDriver implements WorkerClient {
     const launch = resolveBobLaunch(this.opts.bobCommand ?? "bob");
     if (!this.loggedLaunch) {
       this.loggedLaunch = true;
-      this.log(
-        `bob acp: launching ${launch.args[0] ?? `${launch.file} (no bundle found${launch.shell ? ", via shell" : ""})`}`,
-      );
+      this.log(`bob acp: launching ${launch.args[0] ?? `${launch.file} (no bundle found)`}`);
     }
     const args = [...launch.args, "acp", "--trust", ...(this.opts.extraArgs ?? [])];
     const child = spawn(launch.file, args, {
@@ -561,8 +559,8 @@ export class AcpDriver implements WorkerClient {
         return;
       }
       case "usage_update": {
-        // `used` is the context-window fill, not output: Shell 2.2.0 sends it about once per api request (plus
-        // once per compaction) with no output count, so such a report feeds the turn cap only.
+        // Shell 2.2.0 reports only `used`, the context size (once per api request, plus one per compaction):
+        // that feeds the turn cap, never the token total.
         const out = num(u.outputTokens ?? u.output_tokens);
         const inp = num(u.inputTokens ?? u.input_tokens);
         if (out === undefined && inp === undefined && num(u.used) === undefined) return;
@@ -732,14 +730,13 @@ export class AcpDriver implements WorkerClient {
       a.pendingPermission = null;
     }
     if (this.active === a) this.active = null;
-    // No output counts (Bob Shell through 2.2.0) means a configured token budget can never trip — say so once.
-    // A run that died before its first report proves nothing about the Shell.
+    // Without output counts (Bob Shell through 2.2.0) the token budget can never trip — say so once. A run that
+    // died before its first report proves nothing.
     const usageKnown = a.usage.n > 0 || status === "completed";
     if (a.tokenCeiling && a.usage.outN === 0 && usageKnown && a.sessionId && !this.warnedNoUsage) {
       this.warnedNoUsage = true;
-      this.warn(
-        `bob acp: this Bob Shell reported no ${a.usage.n ? "output tokens — the token budget is" : "usage — the token budget and --max-turns are"} inert over ACP (wall clock + idle watchdog still apply)`,
-      );
+      const inert = a.usage.n ? "output tokens — the token budget is" : "usage — the token budget and --max-turns are";
+      this.warn(`bob acp: this Bob Shell reported no ${inert} inert over ACP (wall clock + idle watchdog still apply)`);
     }
     if (a.sessionId) {
       this.observer?.({
