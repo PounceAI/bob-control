@@ -542,6 +542,12 @@ test("the inert-budget warning names --max-turns only when Bob sent no usage at 
   const agent = new FakeAgent({ onPrompt: async () => ({ stopReason: "end_turn" }) });
   await driverFor(agent, { warn: (m) => warnings.push(m) }).dispatch({ text: "x", tokenCeiling: 1000 });
   assert.match(warnings.join("\n"), /token budget and --max-turns are inert/);
+
+  const early: string[] = [];
+  const dying = new FakeAgent({ onPrompt: async (_p, ag) => (ag.exit(1), new Promise(() => {})) });
+  const res = await driverFor(dying, { warn: (m) => early.push(m) }).dispatch({ text: "x", tokenCeiling: 1000 });
+  assert.equal(res.status, "aborted");
+  assert.deepEqual(early, []); // died before any report: no claim about the Shell
 });
 
 test("a Bob Shell that dies mid-turn settles 'aborted'; cancelActive() ends a turn as 'aborted'", async () => {

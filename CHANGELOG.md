@@ -10,11 +10,11 @@ All notable changes to this project are documented here. Format loosely follows
 - **Long ACP dispatches no longer end early as `budget`.** Bob Shell 2.2.0 started sending `usage_update`, whose
   `used` is the context-window size; the worker read it as output tokens, so a task stopped once its context
   passed the ceiling (100k by default, 50k with a small estimate). Shell reports no output count, so the token
-  budget is inert over ACP and the worker says so once. Each report now counts as an api request toward
-  `--max-turns`.
+  budget is inert over ACP and the worker says so once. Each report now counts as a turn toward
+  `--max-turns`, and a blocked task's note keeps the turn count.
 - **Bob Shell is found in its new package.** 2.2.0 moved from `bobshell` to `@ibm/bob`, so the worker missed the
   bundle and launched `bob` through `cmd.exe` with unescaped arguments (Node's `DEP0190` warning). It now looks
-  for `@ibm/bob` first, then `bobshell`.
+  for `@ibm/bob` first, then `bobshell`, and logs which one it launched.
 
 ## [2.4.4] — 2026-11-09 — Headless plan dispatches and re-queued answers
 

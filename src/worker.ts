@@ -37,7 +37,7 @@ import { shouldRetry, executeRetry } from "./retry-policy.js";
 import { buildJudgeVerifier, captureGitBaseline, captureChangedFiles, type GitBaseline } from "./judge.js";
 import { captureCheckpoint, preserveWipForMode, releaseCheckpoint } from "./checkpoint.js";
 import { isInsideWorkTree } from "./git.js";
-import { computeCeiling } from "./budget.js";
+import { computeCeiling, describeUsage } from "./budget.js";
 import type { Task } from "./types.js";
 import { buildTaskPrompt } from "./prompt.js";
 import { isCompleted } from "./types.js";
@@ -1027,7 +1027,7 @@ async function finalizeDispatch(
       const lastText = res.lastText.trim().replace(/\s+/g, " ").slice(0, 140);
       const lastNote = lastText ? ` Last activity: ${lastText}.` : "";
       const askNote = res.pendingAsk ? ` Last pending ask: '${res.pendingAsk}'.` : "";
-      const usageNote = res.tokensUsed ? ` (~${res.tokensUsed} output tokens, ${res.turns ?? 0} turns).` : "";
+      const usageNote = describeUsage(res);
       const branchNote = branch ? ` Partial work preserved to branch ${branch}.` : "";
       const retryNote = task.retry_attempts > 0 ? ` After ${task.retry_attempts} retry attempt(s).` : "";
       repo.addNote(
@@ -1317,7 +1317,7 @@ export async function main(): Promise<void> {
       opts.idleTimeoutMs > 0 ? `${opts.idleTimeoutMs}ms (blocked-ask grace ${opts.blockedAskGraceMs}ms)` : "off"
     }; token budget ${
       opts.budget
-        ? `on (headroom ${opts.budgetHeadroomPct}%, flat cap ${opts.budgetFlatCap}${opts.maxTurns ? `, max-turns ${opts.maxTurns}` : ""})`
+        ? `on (headroom ${opts.budgetHeadroomPct}%, flat cap ${opts.budgetFlatCap}${opts.maxTurns ? `, max-turns ${opts.maxTurns}` : ""}${opts.acp ? "; inert over ACP unless Bob Shell reports output tokens" : ""})`
         : "off"
     }; checkpoint-before-death ${opts.checkpoint ? "on (preserve WIP to bob/task-<id>)" : "off"}.`,
   );

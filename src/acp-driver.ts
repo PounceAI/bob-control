@@ -276,6 +276,7 @@ export class AcpDriver implements WorkerClient {
   /** Bob Shell's self-description from `initialize` (logging). */
   agentInfo: { name?: string; version?: string } | null = null;
   private warnedNoUsage = false;
+  private loggedLaunch = false;
 
   constructor(private readonly opts: AcpDriverOptions) {
     this.log = opts.log ?? (() => {});
@@ -287,6 +288,12 @@ export class AcpDriver implements WorkerClient {
   private spawnTransport(): AcpTransport {
     if (this.opts.spawn) return this.opts.spawn();
     const launch = resolveBobLaunch(this.opts.bobCommand ?? "bob");
+    if (!this.loggedLaunch) {
+      this.loggedLaunch = true;
+      this.log(
+        `bob acp: launching ${launch.args[0] ?? `${launch.file} (no bundle found${launch.shell ? ", via shell" : ""})`}`,
+      );
+    }
     const args = [...launch.args, "acp", "--trust", ...(this.opts.extraArgs ?? [])];
     const child = spawn(launch.file, args, {
       cwd: this.opts.cwd,
@@ -554,8 +561,8 @@ export class AcpDriver implements WorkerClient {
         return;
       }
       case "usage_update": {
-        // `used` is the context-window fill, not output: Shell 2.2.0 sends it once per api request with no
-        // output count, so such a report feeds the turn cap only.
+        // `used` is the context-window fill, not output: Shell 2.2.0 sends it about once per api request (plus
+        // once per compaction) with no output count, so such a report feeds the turn cap only.
         const out = num(u.outputTokens ?? u.output_tokens);
         const inp = num(u.inputTokens ?? u.input_tokens);
         if (out === undefined && inp === undefined && num(u.used) === undefined) return;
@@ -726,7 +733,9 @@ export class AcpDriver implements WorkerClient {
     }
     if (this.active === a) this.active = null;
     // No output counts (Bob Shell through 2.2.0) means a configured token budget can never trip — say so once.
-    if (a.tokenCeiling && a.usage.outN === 0 && a.sessionId && !this.warnedNoUsage) {
+    // A run that died before its first report proves nothing about the Shell.
+    const usageKnown = a.usage.n > 0 || status === "completed";
+    if (a.tokenCeiling && a.usage.outN === 0 && usageKnown && a.sessionId && !this.warnedNoUsage) {
       this.warnedNoUsage = true;
       this.warn(
         `bob acp: this Bob Shell reported no ${a.usage.n ? "output tokens — the token budget is" : "usage — the token budget and --max-turns are"} inert over ACP (wall clock + idle watchdog still apply)`,
